@@ -236,11 +236,87 @@ for i in iterations:
            ((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn))**.5)
     null_metrics['phi'][i] = phi
 
+# %% "Ignorant" PanPhage models
+
+ignorant_path = '../data/ignorant-panphage-v2/'
+
+# Iterate over the Monte Carlo CV runs
+
+iterations = [f for f in os.listdir(ignorant_path)
+              if not f.startswith('.')]
+
+ignorant_metrics = {
+    'f1': {},
+    'rmse': {},
+    'phi': {},
+    'f1_phage': {},
+    'rmse_phage': {},
+    'phi_phage': {}
+}
+
+for i in iterations:
+    predictions_path = ignorant_path + i
+    df = pd.read_csv(predictions_path + '/predictions.csv', index_col=0)
+
+    df['class'] = np.zeros(len(df), dtype='<U2')
+    df['binary-observed'] = df['observed'] < 60
+    df['binary-predicted'] = df['predicted'] < 60
+    tp_mask = df['binary-observed'] & df['binary-predicted']
+    df.loc[tp_mask, 'class'] = 'TP'
+    tn_mask = ~df['binary-observed'] & ~df['binary-predicted']
+    df.loc[tn_mask, 'class'] = 'TN'
+    fp_mask = ~df['binary-observed'] & df['binary-predicted']
+    df.loc[fp_mask, 'class'] = 'FP'
+    fn_mask = df['binary-observed'] & ~df['binary-predicted']
+    df.loc[fn_mask, 'class'] = 'FN'
+
+    df['square-error'] = (df['predicted'] - df['observed'])**2
+
+    test_mask = df['dataset'] == 'test'
+    rmse = df[test_mask]['square-error'].mean()**.5
+    ignorant_metrics['rmse'][i] = rmse
+
+    tp = (df[test_mask]['class'] == 'TP').sum()
+    tn = (df[test_mask]['class'] == 'TN').sum()
+    fp = (df[test_mask]['class'] == 'FP').sum()
+    fn = (df[test_mask]['class'] == 'FN').sum()
+
+    ignorant_metrics['f1'][i] = 2 * tp / (2 * tp + fp + fn)
+
+    phi = ((tp * tn - fp * fn) /
+           ((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn))**.5)
+    ignorant_metrics['phi'][i] = phi
+
+    # Performance by phage
+    phages = np.unique([interaction[1]
+                        for interaction in df.index.str.split('_')])
+
+    ignorant_metrics['rmse_phage'][i] = {}
+    ignorant_metrics['f1_phage'][i] = {}
+    ignorant_metrics['phi_phage'][i] = {}
+
+    for phage in phages:
+        phage_mask = df.index.str.endswith('_' + phage)
+
+        rmse = df[phage_mask & test_mask]['square-error'].mean()**.5
+        ignorant_metrics['rmse_phage'][i][phage] = rmse
+
+        tp = (df[phage_mask & test_mask]['class'] == 'TP').sum()
+        tn = (df[phage_mask & test_mask]['class'] == 'TN').sum()
+        fp = (df[phage_mask & test_mask]['class'] == 'FP').sum()
+        fn = (df[phage_mask & test_mask]['class'] == 'FN').sum()
+
+        ignorant_metrics['f1_phage'][i][phage] = 2 * tp / (2 * tp + fp + fn)
+
+        phi = ((tp * tn - fp * fn) /
+               ((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn))**.5)
+        ignorant_metrics['phi_phage'][i][phage] = phi
+
 # %% Plot overal metrics:
 
 fig, ax = plt.subplots(1, 3, figsize=(10, 4), sharey=True)
 
-ax[1].set_title('128 repeats (single-phage, PanPhage, & null)')
+ax[1].set_title('128 repeats (single-phage, PanPhage, null, ignorant)')
 
 ax[0].set_xlabel('RMSE')
 ax[1].set_xlabel('F1')
@@ -276,8 +352,20 @@ ax[2].hist([null_metrics['phi'][i]
            label='null', alpha=.6)
 
 for a in ax:
+    lims = a.get_xlim()
+    a.set_xlim(lims)
     lims = a.get_ylim()
     a.set_ylim(lims)
+
+# "Ignorant" PanPhage models
+ax[0].hist([ignorant_metrics['rmse'][i]
+            for i in ignorant_metrics['rmse'].keys()], alpha=.6)
+ax[1].hist([ignorant_metrics['f1'][i]
+            for i in ignorant_metrics['f1'].keys()], alpha=.6)
+ax[2].hist([ignorant_metrics['phi'][i]
+            for i in ignorant_metrics['phi'].keys()],
+           label='"Ignorant" PanPhage', alpha=.6)
+
 
 # First training
 ax[0].vlines(singlephage_metrics['rmse']['100'], 0, lims[1], 'C0', '--')
@@ -294,14 +382,18 @@ ax[0].vlines(22, 0, lims[1], 'C2', '--')
 ax[1].vlines(0.14769652573630593, 0, lims[1], 'C2', '--')
 ax[2].vlines(0, 0, lims[1], 'C2', '--')
 
+# ax[0].vlines(ignorant_metrics['rmse']['1'], 0, lims[1], 'C3', '--')
+# ax[1].vlines(ignorant_metrics['f1']['1'], 0, lims[1], 'C3', '--')
+# ax[2].vlines(ignorant_metrics['phi']['1'], 0, lims[1], 'C3', '--')
+
 # Theoretical values
 # std of observed data
 ax[0].vlines(22.02755617639293, 0, lims[1], 'k', (0, (1, 3)))
 # phi = 0 for bernoulli distributed labels
-ax[2].vlines(0, 0, lims[1], 'k', (0, (1, 3)), label='theretical values')
+ax[2].vlines(0, 0, lims[1], 'k', (0, (1, 3)), label='theoretical values')
 
 ax[2].legend(loc='upper left', fontsize=9)
-fig.set_tight_layout(True)
+fig.set_layout_engine('tight')
 # plt.savefig('prelim-MCCV-performances.png')
 
 # %%
